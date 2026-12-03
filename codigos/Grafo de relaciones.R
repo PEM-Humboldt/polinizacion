@@ -1,20 +1,45 @@
-# 1. Cargar librerías necesarias
-library(dplyr)
-library(stringr)
-library(igraph)
-library(ggraph)
-library(ggplot2)
-library(ggrepel)
+# ==============================================================================
+# TÍTULO: Redes Bipartitas de Interacción Planta–Polinizador (Simple y Ponderada)
+# DESCRIPCIÓN: Este script construye y exporta dos visualizaciones de redes 
+#              ecológicas bipartitas a partir de registros de visitas florales:
+#              - GRAFO A (Topología base): Muestra la estructura de conexiones 
+#                entre cultivos/plantas y especies polinizadoras, escalando el 
+#                tamaño de los nodos según su grado (número de interacciones).
+#              - GRAFO B (Ponderado por distancia de forrajeo): Incorpora la 
+#                distancia estimada de vuelo en los enlaces (aristas), variando 
+#                simultáneamente el grosor y la intensidad de color de cada unión.
+# ==============================================================================
 
-# 2. Cargar los datos desde el archivo CSV
-datos <- read.csv("Abejas_cultivos.csv", sep = ";")
+# ------------------------------------------------------------------------------
+# 0. CARGA DE LIBRERÍAS
+# ------------------------------------------------------------------------------
+library(dplyr)    # Limpieza, transformación y deduplicación de tablas
+library(stringr)  # Estandarización de cadenas de texto y espacios
+library(igraph)   # Construcción de objetos de red y cálculo de métricas (grado)
+library(ggraph)   # Motor gráfico basado en ggplot2 para redes y grafos
+library(ggplot2)  # Personalización de temas, escalas y exportación de figuras
+library(ggrepel)  # Posicionamiento automático de etiquetas sin solapamiento
 
-# 3. Procesar y limpiar las interacciones
+# ------------------------------------------------------------------------------
+# 1. CONFIGURACIÓN DE RUTAS DE ENTRADA Y SALIDA
+# ------------------------------------------------------------------------------
+ruta_csv_entrada   <- "ruta/a/archivo/Abejas_cultivos.csv"
+ruta_png_simple    <- "ruta/a/carpeta/salida/grafo_polinizadores_simple.png"
+ruta_png_distancia <- "ruta/a/carpeta/salida/grafo_polinizadores_distancia.png"
+
+# ------------------------------------------------------------------------------
+# 2. IMPORTACIÓN Y LIMPIEZA DE INTERACCIONES
+# ------------------------------------------------------------------------------
+datos <- read.csv(ruta_csv_entrada, sep = ";", stringsAsFactors = FALSE)
+
+# Estandarizar nombres, convertir la distancia decimal con coma a formato numérico 
+# y eliminar registros incompletos o pares planta-polinizador duplicados
 interacciones <- datos %>%
   transmute(
-    planta = str_squish(as.character(Nombre_Comun)),
+    planta      = str_squish(as.character(Nombre_Comun)),
     polinizador = str_squish(as.character(`Especies_polinizadoras`)),
-    grupo = str_squish(as.character(`Grupo_de_Polinizador`))
+    grupo       = str_squish(as.character(`Grupo_de_Polinizador`)),
+    distancia   = as.numeric(gsub(",", ".", as.character(Distancia)))
   ) %>%
   filter(
     !is.na(planta),
@@ -24,229 +49,177 @@ interacciones <- datos %>%
   ) %>%
   distinct(planta, polinizador, .keep_all = TRUE)
 
-# 4. Crear la tabla de nodos con sus atributos (Planta / Polinizador)
+# ------------------------------------------------------------------------------
+# 3. CONSTRUCCIÓN DE TABLAS DE NODOS, ARISTAS Y OBJETO GRAFO (IGRAPH)
+# ------------------------------------------------------------------------------
+
+# Tabla de vértices (nodos): clasifica cada entidad única como Planta o Polinizador
 nodos <- bind_rows(
-  interacciones %>%
-    distinct(name = planta) %>%
-    mutate(tipo = "Planta"),
-  
-  interacciones %>%
-    distinct(name = polinizador) %>%
-    mutate(tipo = "Polinizador")
+  interacciones %>% distinct(name = planta)      %>% mutate(tipo = "Planta"),
+  interacciones %>% distinct(name = polinizador) %>% mutate(tipo = "Polinizador")
 ) %>%
   distinct(name, .keep_all = TRUE)
 
-# 5. Crear la tabla de aristas (conexiones)
+# Tabla de enlaces (aristas): conecta cada planta con su polinizador e incluye peso
 aristas <- interacciones %>%
   select(
     from = planta,
-    to = polinizador
+    to   = polinizador,
+    distancia
   )
 
-# 6. CREAR EL OBJETO DEL GRAFO (¡Esto era lo que faltaba!)
+# Ensamblar objeto grafo no dirigido y marcar atributo bipartito ('type')
 g <- graph_from_data_frame(d = aristas, vertices = nodos, directed = FALSE)
-
-# Definir el tipo para análisis bipartitos en igraph (opcional pero útil)
 V(g)$type <- V(g)$tipo == "Polinizador"
 
-# 7. Configurar la visualización del grafo con ggraph
+# ==============================================================================
+# GRAFO A: RED TOPOLÓGICA SIMPLE (ENLACES UNIFORMES)
+# ==============================================================================
+
+# Fijar semilla aleatoria para que el algoritmo de distribución espacial (Fruchterman-Reingold)
+# genere exactamente la misma disposición de nodos en cada ejecución
 set.seed(123)
 
-p <- ggraph(g, layout = "fr") +
+p_simple <- ggraph(g, layout = "fr") +
   
-  # Aristas (conexiones) con un gris suave
+  # Aristas uniformes en gris suave
   geom_edge_link(
-    color = "gray70",
-    alpha = 0.4,
+    color     = "gray70",
+    alpha     = 0.4,
     linewidth = 0.4
   ) +
   
-  # Nodos con bordes negros para contraste en fondo blanco
+  # Nodos coloreados por grupo funcional y escalados por número de conexiones (grado)
   geom_node_point(
-    aes(
-      fill = tipo,
-      size = degree(g)
-    ),
+    aes(fill = tipo, size = degree(g)),
     shape = 21,
     color = "black",
     alpha = 0.9
   ) +
   
-  # Etiquetas de los nombres en color negro
+  # Etiquetas repelentes para evitar superposición de texto
   geom_node_text(
     aes(label = name),
     repel = TRUE,
-    size = 3,
+    size  = 3,
     color = "black",
     alpha = 0.9
   ) +
   
-  # Colores personalizados para plantas y polinizadores
+  # Paleta semántica (verde = flora, naranja = polinizadores)
   scale_fill_manual(
-    values = c(
-      "Planta" = "#2E7D32",
-      "Polinizador" = "#E67E22"
-    ),
-    name = "Tipo: "
+    values = c("Planta" = "#2E7D32", "Polinizador" = "#E67E22"),
+    name   = "Tipo: "
   ) +
   
-  # Escala de tamaño basada en el número de conexiones (grado)
   scale_size_continuous(
     range = c(3, 8),
-    name = "Conexiones: "
+    name  = "Conexiones: "
   ) +
   
-  # Tema visual limpio con fondo blanco
   theme_void() + 
   theme(
-    plot.background = element_rect(fill = "white", color = "white"),
-    panel.background = element_rect(fill = "white", color = NA),
+    plot.background   = element_rect(fill = "white", color = "white"),
+    panel.background  = element_rect(fill = "white", color = NA),
     legend.background = element_rect(fill = "white", color = NA),
-    legend.text = element_text(color = "black"),
-    legend.title = element_text(color = "black", face = "bold"),
-    legend.position = "bottom",
-    legend.box = "horizontal",
-    plot.margin = unit(c(1, 1, 1, 1), "cm")
+    legend.text       = element_text(color = "black"),
+    legend.title      = element_text(color = "black", face = "bold"),
+    legend.position   = "bottom",
+    legend.box        = "horizontal",
+    plot.margin       = unit(c(1, 1, 1, 1), "cm")
   )
 
-# 8. Guardar la imagen final con fondo blanco nítido
-ggsave("grafo_polinizadores_fondo_blanco.png", plot = p, width = 11, height = 10, dpi = 300, bg = "white")
+# Exportar grafo topológico en alta resolución (300 DPI)
+ggsave(
+  filename = ruta_png_simple,
+  plot     = p_simple,
+  width    = 11,
+  height   = 10,
+  dpi      = 300,
+  bg       = "white"
+)
 
+# ==============================================================================
+# GRAFO B: RED PONDERADA POR DISTANCIA DE FORRAJEO (GROSOR Y COLOR)
+# ==============================================================================
 
-
-# con distancias ----------------------------------------------------------
-
-# 1. Cargar librerías necesarias
-library(dplyr)
-library(stringr)
-library(igraph)
-library(ggraph)
-library(ggplot2)
-library(ggrepel)
-
-# 2. Cargar los datos desde el archivo CSV
-datos <- read.csv("Abejas_cultivos.csv", sep = ";")
-
-# 3. Procesar, limpiar y convertir la distancia a numérico
-interacciones <- datos %>%
-  transmute(
-    planta = str_squish(as.character(Nombre_Comun)),
-    polinizador = str_squish(as.character(`Especies_polinizadoras`)),
-    grupo = str_squish(as.character(`Grupo_de_Polinizador`)),
-    # Convertimos la distancia cambiando la coma por punto y pasándola a número
-    distancia = as.numeric(gsub(",", ".", as.character(Distancia)))
-  ) %>%
-  filter(
-    !is.na(planta),
-    !is.na(polinizador),
-    planta != "",
-    polinizador != ""
-  ) %>%
-  distinct(planta, polinizador, .keep_all = TRUE)
-
-# 4. Crear la tabla de nodos con sus atributos
-nodos <- bind_rows(
-  interacciones %>%
-    distinct(name = planta) %>%
-    mutate(tipo = "Planta"),
-  
-  interacciones %>%
-    distinct(name = polinizador) %>%
-    mutate(tipo = "Polinizador")
-) %>%
-  distinct(name, .keep_all = TRUE)
-
-# 5. Crear la tabla de aristas incluyendo la columna distancia
-aristas <- interacciones %>%
-  select(
-    from = planta,
-    to = polinizador,
-    distancia
-  )
-
-# 6. Crear el objeto del grafo con igraph
-g <- graph_from_data_frame(d = aristas, vertices = nodos, directed = FALSE)
-
-# Definir el tipo para análisis bipartitos
-V(g)$type <- V(g)$tipo == "Polinizador"
-
-# 7. Configurar la visualización del grafo con ggraph
+# Reutilizar la misma semilla para mantener exactamente la misma geometría de nodos
+# y facilitar la comparación visual directa con el Grafo A
 set.seed(123)
 
-# 7. Configurar la visualización del grafo con ggraph
-set.seed(123)
-
-p <- ggraph(g, layout = "fr") +
+p_distancia <- ggraph(g, layout = "fr") +
   
-  # LAS LÍNEAS CAMBIAN DE GROSOR Y COLOR SEGÚN LA DISTANCIA
+  # Enlaces dinámicos: el grosor y el tono azul aumentan con la distancia de vuelo
   geom_edge_link(
     aes(
       edge_width = distancia, 
       edge_color = distancia
     ),
-    alpha = 0.8 # Mayor opacidad para que se distingan bien
+    alpha = 0.8
   ) +
   
-  # Controlamos el grosor mínimo y máximo de las líneas
   scale_edge_width_continuous(
-    range = c(0.4, 2.5), # Líneas más gruesas
-    name = "Distancia (Grosor)"
+    range = c(0.4, 2.5),
+    name  = "Distancia de forrajeo"
   ) +
   
-  # Creamos un degradado de color (desde un gris claro hasta un azul oscuro o verde)
   scale_edge_color_gradient(
-    low = "gray80", 
-    high = "#1F618D", # Un azul elegante (puedes cambiarlo por el color que prefieras)
-    name = "Distancia (Color)"
+    low  = "gray80", 
+    high = "#1F618D",
+    name = "Distancia de forrajeo"
   ) +
   
-  # Nodos con bordes negros para contraste en fondo blanco
+  # Unificar las leyendas de grosor y color en un solo bloque visual
+  guides(
+    edge_width = "legend",
+    edge_color = "legend"
+  ) +
+  
+  # Nodos y etiquetas idénticos al Grafo A
   geom_node_point(
-    aes(
-      fill = tipo,
-      size = degree(g)
-    ),
+    aes(fill = tipo, size = degree(g)),
     shape = 21,
     color = "black",
     alpha = 0.9
   ) +
   
-  # Etiquetas de los nombres en color negro
   geom_node_text(
     aes(label = name),
     repel = TRUE,
-    size = 3,
+    size  = 3,
     color = "black",
     alpha = 0.9
   ) +
   
-  # Colores personalizados para plantas y polinizadores
   scale_fill_manual(
-    values = c(
-      "Planta" = "#2E7D32",
-      "Polinizador" = "#E67E22"
-    ),
-    name = "Tipo: "
+    values = c("Planta" = "#2E7D32", "Polinizador" = "#E67E22"),
+    name   = "Tipo: "
   ) +
   
-  # Escala de tamaño basada en el número de conexiones (grado)
   scale_size_continuous(
     range = c(3, 8),
-    name = "Conexiones: "
+    name  = "Conexiones: "
   ) +
   
-  # Tema visual limpio con fondo blanco
   theme_void() + 
   theme(
-    plot.background = element_rect(fill = "white", color = "white"),
-    panel.background = element_rect(fill = "white", color = NA),
+    plot.background   = element_rect(fill = "white", color = "white"),
+    panel.background  = element_rect(fill = "white", color = NA),
     legend.background = element_rect(fill = "white", color = NA),
-    legend.text = element_text(color = "black"),
-    legend.title = element_text(color = "black", face = "bold"),
-    legend.position = "bottom",
-    legend.box = "horizontal",
-    plot.margin = unit(c(1, 1, 1, 1), "cm")
+    legend.text       = element_text(color = "black"),
+    legend.title      = element_text(color = "black", face = "bold"),
+    legend.position   = "bottom",
+    legend.box        = "horizontal",
+    plot.margin       = unit(c(1, 1, 1, 1), "cm")
   )
-# 8. Guardar la imagen final
-ggsave("grafo_polinizadores_distancia_distancia.png", plot = p, width = 11, height = 10, dpi = 300, bg = "white")
+
+# Exportar grafo ponderado en alta resolución (300 DPI)
+ggsave(
+  filename = ruta_png_distancia,
+  plot     = p_distancia,
+  width    = 11,
+  height   = 10,
+  dpi      = 300,
+  bg       = "white"
+)
 
