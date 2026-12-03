@@ -27,6 +27,16 @@ El proyecto se estructura en cuatro componentes analíticos principales:
 4. **Modelos de Distribución de Especies (SDM)**
    - Mapas de presencia y idoneidad de hábitat a nivel nacional para especies clave de polinizadores (ej. especies del género *Eulaema*).
 
+##  Enlaces de interes
+
+Valores de distancia intergular para diferentes especies:
+
+https://github.com/Big-Bee-Network/trait-intertegular-distance/tree/main
+
+Valores reportados para diferentes especies de abejas en el mundo:
+
+https://www.nature.com/articles/s41597-026-07513-8
+
 ---
 ## 📁 Estructura del Repositorio
 
